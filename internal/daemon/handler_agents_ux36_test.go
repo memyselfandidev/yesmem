@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/carsteneu/yesmem/internal/storage"
@@ -66,8 +67,11 @@ func TestListAgentsStoppedHasNoPhase_UX36(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Marshal(dead): %v", err)
 	}
-	if string(raw) == "" {
-		t.Error("empty JSON for stopped agent")
+	if strings.Contains(string(raw), `"phase"`) {
+		t.Errorf("stopped agent JSON carries a phase key: %s", raw)
+	}
+	if !strings.Contains(string(raw), `"status":"stopped"`) {
+		t.Errorf("stopped agent JSON lost its status key: %s", raw)
 	}
 
 	live, ok := byID["agent-ux36-live"]

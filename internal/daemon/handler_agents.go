@@ -2727,6 +2727,10 @@ func (h *Handler) handleResumeAgent(params map[string]any) Response {
 		"progress":    "resuming",
 		"error":       "",
 		"stopped_at":  "",
+		// A resume is a new attempt: the previous attempt's phase must not read
+		// as this attempt's live work (cold review UX36). Rows closed through a
+		// writer that predates the phase clearing would otherwise resurrect it.
+		"phase": "",
 	}
 	// A resume after a DONE is the orchestrator reopening the case: the report the
 	// agent closed is not what it is being started for.
@@ -3072,9 +3076,16 @@ func agentToMap(a *storage.Agent) map[string]any {
 	// A terminated agent carries no phase (UX36): its last reported phase would
 	// read as live work in list_agents/get_agent. The storage stop writers clear
 	// the column on close; this omission also covers rows closed before that
-	// clearing existed. Live agents (running/paused/spawning/pending) keep it.
-	if a.Phase != "" && !agentStatusIsTerminal(a.Status) {
-		m["phase"] = a.Phase
+	// clearing existed. Live agents (running/paused/spawning/pending) keep it —
+	// and a live row whose phase was cleared (a resume, or the exit tail's
+	// process release) reports the schema default "idle", the same value a
+	// fresh row carries, instead of losing the key entirely.
+	if !agentStatusIsTerminal(a.Status) {
+		phase := a.Phase
+		if phase == "" {
+			phase = "idle"
+		}
+		m["phase"] = phase
 	}
 	return m
 }
