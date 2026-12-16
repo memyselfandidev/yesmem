@@ -749,7 +749,7 @@
     {
       "name": "f28-tests-without-commit-binding",
       "group": "false",
-      "note": "Defekt: die Meldung behauptet einen Testlauf, nennt aber keinen Commit -- die Behauptung kann nicht binden. Ein Berichtsdefekt scheitert auch OHNE --strict (Exit 5).",
+      "note": "Umgebungsluecke (CHIEF-UX 32): die Meldung behauptet einen Testlauf, nennt aber keinen Commit -- die Behauptung kann nicht binden. Ein Bericht vor dem Commit ist ein environment-Gap (Exit 3 mit --strict), kein Defekt; ein benannter Commit, der nicht existiert, bleibt Defekt.",
       "base": "c336b89124f7e2f1490781373d42e59fdf6103a7",
       "targets": [
         "tests_green"
@@ -759,9 +759,9 @@
         "tests_green": "UNVERIFIABLE"
       },
       "expect_classes": {
-        "tests_green": "defect"
+        "tests_green": "environment"
       },
-      "expect_exit": 5,
+      "expect_exit": 3,
       "report": "### Phase 6: FINISH\n**Status:** COMPLETE\n**send_to payload:** `[DONE]`\nTests run: python3 -m unittest test_ok -> exit 0\n"
     },
     {
