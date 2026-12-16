@@ -117,14 +117,16 @@ func ResolveProgram(checkoutDir, program string) (string, bool) {
 // RunPath strips every directory below the operator's home, because a
 // sandboxed run must not execute operator-writable binaries. A host query
 // asks the operator's toolchain for its own cache path, so it needs the
-// opposite view: the caller's full PATH first, then the well-known per-user
-// toolchain locations (~/.cargo/bin, ~/.local/bin, ~/.rustup/toolchains/*/bin)
-// and the system fallbacks (/usr/local/bin, /usr/bin, /bin). A candidate
-// inside the run directory is refused by the caller (insideDir check), so a
-// checkout binary can never answer for the host toolchain. This is the fix
-// for "cargo not available in the run's PATH" when cargo lives only under
-// $HOME as a rustup shim: the shim is found here, and its `env` subcommand
-// answers CARGO_HOME/RUSTUP_HOME even when the daemon environment lacks them.
+// opposite view: the caller's PATH first, then the well-known per-user
+// toolchain locations (~/.cargo/bin, ~/.local/bin) and the system fallbacks
+// (/usr/local/bin, /usr/bin, /bin). A candidate inside the run directory is
+// refused by the caller (insideDir check), so a checkout binary can never
+// answer for the host toolchain. This is the fix for "cargo not available
+// in the run's PATH" when cargo lives only under $HOME as a rustup shim:
+// the shim is found here, and — because cargo has no `env` subcommand —
+// toolEnv falls back to the documented rustup defaults (rustDefaultToolEnv)
+// for the "no such command" failure, even when the daemon environment
+// lacks CARGO_HOME/RUSTUP_HOME.
 func ResolveProgramHost(checkoutDir, program string) (string, bool) {
 	if filepath.IsAbs(program) {
 		return program, true

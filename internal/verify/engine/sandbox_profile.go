@@ -136,6 +136,13 @@ func (c *Ctx) SandboxExtras(dir, program string) (mounts, caches [][2]string, en
 			}
 		}
 		if mounted {
+			// The same guard the sandbox_env path applies: a profile must
+			// never override a key the sandbox owns (PATH/HOME) or one that
+			// decides which code the run loads. CARGO_HOME/RUSTUP_HOME pass;
+			// a {toolenv:HOME} declaration is refused here like everywhere.
+			if problem := refuseOwnedEnvKey(name); problem != nil {
+				return nil, nil, nil, problem
+			}
 			env = append(env, name+"="+resolved)
 		}
 	}
@@ -651,11 +658,17 @@ func ToolenvName(entry string) (string, bool) {
 
 // isNoSuchSubcommand reports whether a failed toolenv query failed because
 // the program has no such subcommand — the one failure the rustup shim
-// produces for `cargo env`. Output() discards stderr, so the error text is
-// the only signal: an exit error whose message carries no other clue is
-// NOT treated as this case; only an explicit "no such command" does.
+// produces for `cargo env`. The shim writes the failure to stderr and
+// Output() only surfaces it through ExitError.Stderr (stdout and err.Error()
+// both lack the text, reviewer K1), so the stderr of an exit error is part
+// of the signal. A timeout, a permission error or a missing shared library
+// carries none of these phrases and stays an environment gap.
 func isNoSuchSubcommand(output []byte, err error) bool {
 	text := strings.ToLower(string(output) + " " + err.Error())
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) {
+		text += " " + strings.ToLower(string(exitErr.Stderr))
+	}
 	return strings.Contains(text, "no such command") ||
 		strings.Contains(text, "no such subcommand") ||
 		strings.Contains(text, "unrecognized subcommand")
