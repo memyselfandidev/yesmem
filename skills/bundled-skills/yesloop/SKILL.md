@@ -586,7 +586,7 @@ claim DONE.
 |---|---|---|---|---|
 | 5.1 | Self-Review | agent itself | `self-review: done` | format |
 | 5.2 | Cold Code Review | task(reviewer or silent-bob) | `cold-review: ses_<id>` | row exists in opencode.db, parent_id == agent session, agent in {reviewer, silent-bob} |
-| 5.3 | Consequence & Intent | task(general or reviewer) | `consequence: ses_<id>` | like 5.2, agent in {general, reviewer}, id distinct from 5.2 |
+| 5.3 | Consequence & Intent | task(silent-bob, general or reviewer) | `consequence: ses_<id>` | like 5.2, agent in {silent-bob, general, reviewer}, id distinct from 5.2 |
 | 5.4 | Security Review | task(reviewer); the subagent loads the security-review skill | `security: ses_<id>` | like 5.2, agent in {reviewer}, id distinct from 5.2 and 5.3 |
 
 ```

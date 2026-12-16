@@ -375,11 +375,22 @@ func Refs(repo string) []string {
 // the branch left from a line it never touched: the same branch read against a
 // distant ref yields a far larger number.
 func Distance(repo, base string) int {
+	return DistanceFrom(repo, base, "HEAD")
+}
+
+// DistanceFrom is Distance against an explicit head. Judging a pushed branch
+// against the checkout's HEAD (the mainline tip) counts the mainline's own
+// commits as the branch's distance; the head the report names is the only
+// honest reference (CHIEF-UX 32).
+func DistanceFrom(repo, base, head string) int {
 	if repo == "" || base == "" {
 		return -1
 	}
+	if head == "" {
+		head = "HEAD"
+	}
 	ctx := &Ctx{Repo: repo}
-	result := ctx.Git("rev-list", "--count", base+"..HEAD")
+	result := ctx.Git("rev-list", "--count", base+".."+head)
 	if result.Code != 0 {
 		return -1
 	}
