@@ -579,6 +579,16 @@ func (c *Ctx) toolEnv(dir, tool, name string) (string, *Verdict) {
 		return "", &problem
 	}
 	if insideDir(program, dir) {
+		// The declared program is checkout code (a JS suite whose test command
+		// is scripts/test-ui.sh): it must never answer for the host toolchain,
+		// because that would run repository code unsandboxed. But some cache
+		// paths are operator defaults that need no toolchain answer at all:
+		// npm's cache is ~/.npm (or NPM_CONFIG_CACHE), a fact about the
+		// operator's home, not about the checkout. Answer those from
+		// operatorHome() and refuse everything else as before.
+		if fallback := jsDefaultToolEnv(filepath.Base(program), name); fallback != "" {
+			return fallback, nil
+		}
 		problem := Unverifiable(fmt.Sprintf(
 			"the language profile's program %q resolves to %q, which is inside the run directory; "+
 				"the toolchain that answers for a cache path must be the operator's, not the checkout's",
@@ -616,6 +626,9 @@ func (c *Ctx) toolEnv(dir, tool, name string) (string, *Verdict) {
 		// is refused when unsafe and the run stays an environment gap.
 		if isNoSuchSubcommand(output, err) {
 			if fallback, ok := rustDefaultToolEnv(filepath.Base(program), name); ok {
+				return fallback, nil
+			}
+			if fallback := jsDefaultToolEnv(filepath.Base(program), name); fallback != "" {
 				return fallback, nil
 			}
 		}
@@ -671,7 +684,12 @@ func isNoSuchSubcommand(output []byte, err error) bool {
 	}
 	return strings.Contains(text, "no such command") ||
 		strings.Contains(text, "no such subcommand") ||
-		strings.Contains(text, "unrecognized subcommand")
+		strings.Contains(text, "unrecognized subcommand") ||
+		// npm's CLI answers `Unknown command: "env"` for the same missing
+		// subcommand (measured: npm 9.2.0). The fallbacks behind this check are
+		// name-gated (rust defaults, the npm cache), so a wider match can only
+		// reach a documented default, never a guessed path.
+		strings.Contains(text, "unknown command")
 }
 
 // rustDefaultToolEnv answers a {toolenv:...} query for the rustup shim,
@@ -727,6 +745,48 @@ func rustDefaultToolEnv(program, name string) (string, bool) {
 		return "", false
 	}
 	return "", false
+}
+
+// jsDefaultToolEnv answers a {toolenv:...} query for a JavaScript toolchain
+// that has no `env <name>` subcommand (npm 9 answers "Unknown command").
+//
+// Only the npm cache is answered: NPM_CONFIG_CACHE, when the operator has set
+// it, wins over the documented default ~/.npm (npm config docs: "Posix:
+// ~/.npm"). The program name is only the gate — the answer comes from the
+// operator's environment and home, never from executing checkout code. A
+// script-driven suite (scripts/test-ui.sh) therefore gets the same cache the
+// host's npm would use, and refuseUnsafeMount still judges the mount.
+func jsDefaultToolEnv(program, name string) string {
+	if name != "NPM_CONFIG_CACHE" {
+		return ""
+	}
+	if value := npmConfiguredCache(); value != "" {
+		return value
+	}
+	home := operatorHome()
+	if home == "" {
+		return ""
+	}
+	return filepath.Join(home, ".npm")
+}
+
+// npmConfiguredCache is the operator's own npm cache setting, or "" when it
+// names nothing mountable. A non-absolute value (~ or relative — both valid
+// npm settings) is the host's layout, not a profile defect: it stays empty
+// here and the caller falls through to the documented default instead of
+// letting refuseMountShape report it as ClassDefect.
+func npmConfiguredCache() string {
+	for _, key := range []string{"NPM_CONFIG_CACHE", "npm_config_cache"} {
+		value := os.Getenv(key)
+		if value == "" {
+			continue
+		}
+		if !filepath.IsAbs(value) {
+			return ""
+		}
+		return value
+	}
+	return ""
 }
 
 // sandboxOwnedEnvKeys are the variables the sandbox's own guarantees are

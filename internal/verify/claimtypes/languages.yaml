@@ -96,6 +96,18 @@ languages:
     # picked. Coverage stays empty: which coverage tool a node project uses is
     # not in the manifest, and a guessed command would be a claim nobody made.
     test_command: npm test
+    # The suite runs in a throwaway checkout with no network and a tmpfs HOME,
+    # so node_modules (gitignored) can only come from npm ci --offline against
+    # the operator's cache. That cache is bound read-only and named through
+    # NPM_CONFIG_CACHE: {toolenv:...} asks npm for its own cache path, and the
+    # engine answers the documented default (~/.npm, or the operator's
+    # NPM_CONFIG_CACHE) when npm has no `env` subcommand to ask. Without this
+    # mount every JS claim in a fresh clone is exit 77 (not reproducible).
+    sandbox_readonly:
+      - '{toolenv:NPM_CONFIG_CACHE}'
+    sandbox_env:
+      NPM_CONFIG_CACHE: '{toolenv:NPM_CONFIG_CACHE}'
+    requires: [node, npm]
     build_error_patterns:
       - '(?m)^SyntaxError:'
       - '(?i)\berror TS\d+:'
