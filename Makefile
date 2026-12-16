@@ -28,11 +28,12 @@ LDFLAGS := -X main.version=$(VERSION)
 # go tool resolves .git/worktrees/<name> back to the common dir and reads its
 # HEAD. A wrong revision is worse than none, so the build below pins GIT_DIR /
 # GIT_WORK_TREE to the checkout being built (rev-parse resolves both in any
-# checkout, linked or not). Outside a git checkout both stay empty and the
-# stamp is simply absent.
-BUILDVCS := true
+# checkout, linked or not). Outside a git checkout (tarball/Docker without
+# .git) BUILDVCS stays false: an empty GIT_DIR makes -buildvcs=true fail the
+# build with exit 128 instead of building unstamped (measured).
 GIT_DIR_BUILD := $(shell git rev-parse --git-dir 2>/dev/null)
 GIT_WORK_TREE_BUILD := $(shell git rev-parse --show-toplevel 2>/dev/null)
+BUILDVCS := $(if $(GIT_DIR_BUILD),true,false)
 
 # bun is not on PATH everywhere (on the dev host it lives in ~/.bun/bin and
 # agent shells do not see it), and the plugin suite is part of the test surface,
