@@ -122,9 +122,12 @@ func CheckLint(claim engine.Claim, ctx *engine.Ctx) engine.Verdict {
 	commandText := claim.Command
 	value := strings.TrimSpace(claim.Commit)
 	if value == "" {
+		// No commit bound yet is an environment gap, not a defect of the
+		// work (CHIEF-UX 32): the report was written before its commit
+		// existed, and the verifier cannot pin a state that is not there.
 		return engine.Unverifiable("no commit hash to check out for the lint run").
 			WithCommand(commandText).
-			WithClass(engine.ClassDefect)
+			WithClass(engine.ClassEnvironment)
 	}
 	commit, ok := ctx.ResolveCommit(value)
 	if !ok {

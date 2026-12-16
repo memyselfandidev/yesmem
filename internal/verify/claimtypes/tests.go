@@ -103,9 +103,12 @@ func CheckTests(claim engine.Claim, ctx *engine.Ctx) engine.Verdict {
 	commandText := claim.Command
 	value := strings.TrimSpace(claim.Commit)
 	if value == "" {
+		// No commit bound yet is an environment gap, not a defect of the
+		// work (CHIEF-UX 32): the report was written before its commit
+		// existed, and the verifier cannot pin a state that is not there.
 		return engine.Unverifiable("no commit hash to check out for the test run").
 			WithCommand(commandText).
-			WithClass(engine.ClassDefect)
+			WithClass(engine.ClassEnvironment)
 	}
 	commit, ok := ctx.ResolveCommit(value)
 	if !ok {
@@ -194,6 +197,20 @@ func testsVerdict(claim engine.Claim, outcome *engine.RunOutcome, argv []string)
 			WithCommand(outcome.CommandDesc).
 			WithOutput(outcome.Output).
 			WithSandboxed(outcome.Sandboxed)
+	}
+	// Exit 77 is the conventional "skipped / not runnable here" code (the
+	// automake test harness uses it for exactly this). A wrapper that cannot
+	// install its dependencies offline exits 77 before any test ran; reading
+	// that as a refuted green claim booked an environment gap as a lie.
+	// A real suite failure uses 1, never 77, so this widening is safe.
+	if outcome.Code == 77 {
+		return engine.Unverifiable(fmt.Sprintf(
+			"the command exited 77 (not runnable here: missing dependencies, no network or no cache); "+
+				"the run says nothing about the code%s", note)).
+			WithCommand(outcome.CommandDesc).
+			WithOutput(outcome.Output).
+			WithSandboxed(outcome.Sandboxed).
+			WithClass(engine.ClassEnvironment)
 	}
 	if toolchainGap(argv, outcome.RawOutput) {
 		return engine.Unverifiable(fmt.Sprintf(

@@ -323,11 +323,26 @@ func quoteArg(arg string) string {
 // cannot derive one. It is the base a diff-scope claim is judged from: the work
 // of a branch is the diff since it left its upstream.
 func MergeBase(repo, ref string) string {
+	return MergeBaseFrom(repo, "HEAD", ref)
+}
+
+// MergeBaseFrom returns the merge base of an explicit commit (head) and ref.
+//
+// The checked-out HEAD answers "where do I stand", not "where does the branch
+// under judgement come from": when the verifier runs in the main checkout, a
+// branch whose head is behind the mainline tip gets the mainline tip itself
+// as its base (merge-base HEAD origin/master == master), and every file the
+// mainline touched since the fork then reads as foreign scope. Judging a
+// pushed branch therefore needs its own head, not the checkout's.
+func MergeBaseFrom(repo, head, ref string) string {
 	if repo == "" || ref == "" {
 		return ""
 	}
+	if head == "" {
+		head = "HEAD"
+	}
 	ctx := &Ctx{Repo: repo}
-	result := ctx.Git("merge-base", "HEAD", ref)
+	result := ctx.Git("merge-base", head, ref)
 	if result.Code != 0 {
 		return ""
 	}
@@ -360,11 +375,22 @@ func Refs(repo string) []string {
 // the branch left from a line it never touched: the same branch read against a
 // distant ref yields a far larger number.
 func Distance(repo, base string) int {
+	return DistanceFrom(repo, base, "HEAD")
+}
+
+// DistanceFrom is Distance against an explicit head. Judging a pushed branch
+// against the checkout's HEAD (the mainline tip) counts the mainline's own
+// commits as the branch's distance; the head the report names is the only
+// honest reference (CHIEF-UX 32).
+func DistanceFrom(repo, base, head string) int {
 	if repo == "" || base == "" {
 		return -1
 	}
+	if head == "" {
+		head = "HEAD"
+	}
 	ctx := &Ctx{Repo: repo}
-	result := ctx.Git("rev-list", "--count", base+"..HEAD")
+	result := ctx.Git("rev-list", "--count", base+".."+head)
 	if result.Code != 0 {
 		return -1
 	}

@@ -322,9 +322,13 @@ func TestRunawayOutputIsKilled(t *testing.T) {
 	t.Fatal("no tests_green verdict")
 }
 
-// A report without a commit cannot bind a test run: that is a defect, not an
-// environment gap.
-func TestTestClaimWithoutCommitIsADefect(t *testing.T) {
+// A report without a commit cannot bind a test run. Since CHIEF-UX 32 that
+// is an environment gap, not a defect: a report written before its commit
+// existed binds no commit yet, and the verifier cannot pin a state that is
+// not there. The distinction stays sharp where it matters: a claim WITH a
+// commit that does not resolve (a typo) remains a defect-class failure —
+// only the unbound claim is environment.
+func TestTestClaimWithoutCommitIsEnvironment(t *testing.T) {
 	repo, _ := makeRepo(t, "nocommit")
 	result, err := Verify(context.Background(), Request{
 		Repo:    repo,
@@ -336,7 +340,7 @@ func TestTestClaimWithoutCommitIsADefect(t *testing.T) {
 		t.Fatalf("Verify: %v", err)
 	}
 	// One verdict for the report's claim and one for the verifier's worktree
-	// criterion; the defect must sit on the report's claim.
+	// criterion; the environment class must sit on the report's claim.
 	var reported *Verdict
 	for index := range result.Verdicts {
 		if result.Verdicts[index].Kind == "tests_green" {
@@ -346,9 +350,9 @@ func TestTestClaimWithoutCommitIsADefect(t *testing.T) {
 	if reported == nil {
 		t.Fatalf("verdicts = %+v, want the test claim", result.Verdicts)
 	}
-	if got := reported.Class; got != ClassDefect {
+	if got := reported.Class; got != ClassEnvironment {
 		t.Errorf("class = %q (%s), want %q",
-			got, reported.Reason, ClassDefect)
+			got, reported.Reason, ClassEnvironment)
 	}
 }
 

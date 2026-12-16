@@ -25,7 +25,12 @@ const evidenceLookupTimeout = 5 * time.Second
 // may serve which review sub-phase.
 var allowedReviewAgents = map[string][]string{
 	"cold-review": {"reviewer", "silent-bob"},
-	"consequence": {"general", "reviewer"},
+	// silent-bob is this harness's dedicated consequence agent (the quiet
+	// second-order check, 5.3). Rejecting it booked every silent-bob
+	// consequence as a defect although the run was valid; the slot accepts
+	// it alongside general/reviewer. Security stays reviewer-only: the
+	// main session and general runs must never fill the 5.4 slot.
+	"consequence": {"general", "reviewer", "silent-bob"},
 	"security":    {"reviewer"},
 }
 

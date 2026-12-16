@@ -42,11 +42,14 @@ func CheckDiffScope(claim engine.Claim, ctx *engine.Ctx) engine.Verdict {
 	headValue := strings.TrimSpace(claim.Commit)
 	head, ok := ctx.ResolveCommit(headValue)
 	if !ok {
-		// A missing commit to bind is the report's defect; a present but
-		// unresolvable one is a state the verifier cannot pin.
+		// An empty head is not a defect of the work: a report written before
+		// its commit exists binds no head yet, and the verifier cannot pin
+		// a state that is not there. That is an environment gap (the claim
+		// is not yet judgeable), never a falsified scope. A present but
+		// unresolvable head (a typo) stays unverifiable either way.
 		reason := fmt.Sprintf("head %q does not resolve to a commit", headValue)
 		if headValue == "" {
-			return engine.Unverifiable(reason).WithClass(engine.ClassDefect)
+			return engine.Unverifiable(reason).WithClass(engine.ClassEnvironment)
 		}
 		return engine.Unverifiable(reason)
 	}

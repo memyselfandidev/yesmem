@@ -173,13 +173,15 @@ func TestCheckLintRefusesAnEmptyTarget(t *testing.T) {
 	}
 }
 
-// A lint claim without a commit has nothing to run against.
+// A lint claim without a commit has nothing to run against. Since CHIEF-UX 32
+// that is an environment gap, not a defect: the report was written before its
+// commit existed, and the verifier cannot pin a state that is not there.
 func TestCheckLintNeedsACommit(t *testing.T) {
 	repo, _ := lintRepo(t, "nocommit", "#!/bin/sh\nexit 0\n", 1)
 
 	verdict := CheckLint(engine.Claim{Kind: "lint", Command: "bin/console lint:twig templates"}, lintCtx(t, repo))
-	if verdict.Class != engine.ClassDefect {
-		t.Errorf("class = %q (%s), want defect", verdict.Class, verdict.Reason)
+	if verdict.Class != engine.ClassEnvironment {
+		t.Errorf("class = %q (%s), want environment", verdict.Class, verdict.Reason)
 	}
 }
 

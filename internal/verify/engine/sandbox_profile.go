@@ -108,6 +108,45 @@ func (c *Ctx) SandboxExtras(dir, program string) (mounts, caches [][2]string, en
 		caches = append(caches, [2]string{cacheRoot, cacheRoot})
 	}
 
+	// A toolenv answer that names a mounted tree also names the variable the
+	// tool reads to find that tree. Mounting {toolenv:CARGO_HOME} without
+	// exporting CARGO_HOME left the run with HOME=<checkout> and no
+	// CARGO_HOME, so the rustup shim could not choose a toolchain and an
+	// honest green report was refuted by an environment gap (the run
+	// started, and then failed for a host reason). Export the answered
+	// variables for the mounted roots: the value is the host's own
+	// resolved path, judged by refuseUnsafeMount above, and neither
+	// CARGO_HOME nor RUSTUP_HOME is a sandbox-owned or loader key.
+	for entry, resolved := range reported {
+		if resolved == "" {
+			continue
+		}
+		name, ok := toolenvName(entry)
+		if !ok {
+			continue
+		}
+		// Only a directory the profile actually mounts may be handed back
+		// as the variable's value; a toolenv answer that is not a mount
+		// stays a query, never run environment.
+		mounted := false
+		for _, mount := range mounts {
+			if mount[0] == resolved {
+				mounted = true
+				break
+			}
+		}
+		if mounted {
+			// The same guard the sandbox_env path applies: a profile must
+			// never override a key the sandbox owns (PATH/HOME) or one that
+			// decides which code the run loads. CARGO_HOME/RUSTUP_HOME pass;
+			// a {toolenv:HOME} declaration is refused here like everywhere.
+			if problem := refuseOwnedEnvKey(name); problem != nil {
+				return nil, nil, nil, problem
+			}
+			env = append(env, name+"="+resolved)
+		}
+	}
+
 	keys := make([]string, 0, len(language.SandboxEnv))
 	for key := range language.SandboxEnv {
 		keys = append(keys, key)
@@ -320,7 +359,7 @@ func (c *Ctx) requireTools(dir, program string, mounts [][2]string) *Verdict {
 	for _, tool := range language.Requires {
 		name := filepath.Base(tool)
 		blocked, found := "", false
-		for _, entry := range strings.Split(os.Getenv("PATH"), string(os.PathListSeparator)) {
+		for _, entry := range hostPathCandidates() {
 			if entry == "" || !filepath.IsAbs(entry) {
 				continue
 			}
@@ -531,10 +570,10 @@ func (c *Ctx) toolEnv(dir, tool, name string) (string, *Verdict) {
 			WithClass(ClassDefect)
 		return "", &problem
 	}
-	program, found := ResolveProgram(dir, tool)
+	program, found := ResolveProgramHost(dir, tool)
 	if !found {
 		problem := Unverifiable(fmt.Sprintf(
-			"the language profile names %q, which is not available in the run's PATH; "+
+			"the language profile names %q, which is not available on the host PATH or in a well-known toolchain location; "+
 				"its cache paths cannot be resolved", tool)).
 			WithClass(ClassEnvironment)
 		return "", &problem
@@ -564,6 +603,22 @@ func (c *Ctx) toolEnv(dir, tool, name string) (string, *Verdict) {
 	cmd.Stdin = nil
 	output, err := cmd.Output()
 	if err != nil {
+		// cargo has no `env` subcommand (it reports "no such command:
+		// `env`"); the rustup shim routes `cargo env` nowhere. Only that
+		// one known failure may fall back to the shim's own location —
+		// a timeout, a permission error or a missing shared library is a
+		// real environment gap and must stay one, never a guessed path
+		// that lets a run start and refute an honest report (silent-bob
+		// H1, CHIEF-UX 32). CARGO_HOME is $HOME/.cargo and RUSTUP_HOME is
+		// $HOME/.rustup by rustup's documented defaults, and
+		// RUSTUP_TOOLCHAIN reports the active toolchain. A wrong answer
+		// here only misbinds a cache mount, never the verdict: the mount
+		// is refused when unsafe and the run stays an environment gap.
+		if isNoSuchSubcommand(output, err) {
+			if fallback, ok := rustDefaultToolEnv(filepath.Base(program), name); ok {
+				return fallback, nil
+			}
+		}
 		problem := Unverifiable(fmt.Sprintf(
 			"the language profile asks %q for %s, and it did not answer: %v", tool, name, err)).
 			WithClass(ClassEnvironment)
@@ -580,6 +635,98 @@ func (c *Ctx) toolEnv(dir, tool, name string) (string, *Verdict) {
 		return "", &problem
 	}
 	return answer, nil
+}
+
+// toolenvName extracts the variable name a "{toolenv:NAME}" declaration asks
+// for, or reports that the entry names none.
+func toolenvName(entry string) (string, bool) {
+	return ToolenvName(entry)
+}
+
+// ToolenvName is toolenvName for callers outside the engine (the daemon's
+// mount declarations name the same variables the run env exports).
+func ToolenvName(entry string) (string, bool) {
+	if !strings.HasPrefix(entry, toolEnvPrefix) || !strings.HasSuffix(entry, "}") {
+		return "", false
+	}
+	name := strings.TrimSpace(entry[len(toolEnvPrefix) : len(entry)-1])
+	if !envNameShape.MatchString(name) {
+		return "", false
+	}
+	return name, true
+}
+
+// isNoSuchSubcommand reports whether a failed toolenv query failed because
+// the program has no such subcommand — the one failure the rustup shim
+// produces for `cargo env`. The shim writes the failure to stderr and
+// Output() only surfaces it through ExitError.Stderr (stdout and err.Error()
+// both lack the text, reviewer K1), so the stderr of an exit error is part
+// of the signal. A timeout, a permission error or a missing shared library
+// carries none of these phrases and stays an environment gap.
+func isNoSuchSubcommand(output []byte, err error) bool {
+	text := strings.ToLower(string(output) + " " + err.Error())
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) {
+		text += " " + strings.ToLower(string(exitErr.Stderr))
+	}
+	return strings.Contains(text, "no such command") ||
+		strings.Contains(text, "no such subcommand") ||
+		strings.Contains(text, "unrecognized subcommand")
+}
+
+// rustDefaultToolEnv answers a {toolenv:...} query for the rustup shim,
+// which has no `env` subcommand: CARGO_HOME defaults to $HOME/.cargo and
+// RUSTUP_HOME to $HOME/.rustup, and the active toolchain is reported by
+// `rustup show active-toolchain` (answered here from RUSTUP_TOOLCHAIN or
+// the default toolchain file). Only the two documented defaults and the
+// toolchain name are answered; anything else stays an environment gap.
+func rustDefaultToolEnv(program, name string) (string, bool) {
+	if program != "cargo" && program != "rustc" && program != "rustup" {
+		return "", false
+	}
+	home := operatorHome()
+	if home == "" {
+		return "", false
+	}
+	switch name {
+	case "CARGO_HOME":
+		if value := os.Getenv("CARGO_HOME"); value != "" {
+			return value, true
+		}
+		return filepath.Join(home, ".cargo"), true
+	case "RUSTUP_HOME":
+		if value := os.Getenv("RUSTUP_HOME"); value != "" {
+			return value, true
+		}
+		return filepath.Join(home, ".rustup"), true
+	case "RUSTUP_TOOLCHAIN":
+		if value := os.Getenv("RUSTUP_TOOLCHAIN"); value != "" {
+			return value, true
+		}
+		// The default toolchain rustup itself would pick, read the same
+		// way rustup reads it: default_toolchain in settings.toml.
+		data, err := os.ReadFile(filepath.Join(home, ".rustup", "settings.toml"))
+		if err != nil {
+			return "", false
+		}
+		for _, line := range strings.Split(string(data), "\n") {
+			line = strings.TrimSpace(line)
+			// Exactly the key rustup writes, never a prefix of a longer key
+			// (default_toolchain_xyz is not the active toolchain).
+			if line == "default_toolchain" || strings.HasPrefix(line, "default_toolchain =") ||
+				strings.HasPrefix(line, "default_toolchain=") {
+				if eq := strings.Index(line, "="); eq >= 0 {
+					value := strings.TrimSpace(line[eq+1:])
+					value = strings.Trim(value, "\"'")
+					if value != "" {
+						return value, true
+					}
+				}
+			}
+		}
+		return "", false
+	}
+	return "", false
 }
 
 // sandboxOwnedEnvKeys are the variables the sandbox's own guarantees are

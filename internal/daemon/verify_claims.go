@@ -302,7 +302,16 @@ func (h *Handler) verifyClaimsRequest(params map[string]any) (verify.Request, st
 	if base == "" {
 		// A project can name the revision its scope claims are judged from; the
 		// declaration is read from the commit, never from the report.
-		base = verifyMergeBase(repo, declared.DiffBase)
+		// The head the base is derived against is the report's bound commit
+		// (ParseReport pins exactly the one hash-shaped commit a report
+		// names; two commits bind nothing). Judging a pushed branch against
+		// the checkout's HEAD — the mainline tip when the verifier runs in
+		// the main checkout — makes the mainline itself the base and every
+		// file it touched since the fork reads as foreign scope
+		// (CHIEF-UX 32). With no bound commit the checkout HEAD is the only
+		// reference, which is correct in that branch's own worktree.
+		bound := reportBoundCommit(report)
+		base = verifyMergeBaseForHead(repo, declared.DiffBase, bound)
 	} else if profile == verify.ProfileYesloopDone {
 		// A diff-scope claim is only worth what its base is worth, and in the loop's
 		// rule set the party under judgement is the one that would choose it. The
@@ -328,6 +337,28 @@ func (h *Handler) verifyClaimsRequest(params map[string]any) (verify.Request, st
 		PlanThread:    thread,
 		PlanThreads:   threads,
 	}, source, nil
+}
+
+// reportBoundCommit is the single commit a report binds — or "" when it
+// names none, or names two distinct ones. It mirrors the binding
+// ParseReport applies to dependent claims (boundCommit there): the first
+// non-empty claim commit alone would let a two-commit report derive its
+// base from whichever line came first, while its scope claims were bound
+// to nothing. Distinct values must agree or nothing is bound (CHIEF-UX 32).
+func reportBoundCommit(report string) string {
+	distinct := map[string]bool{}
+	for _, claim := range verify.ParseReport(report) {
+		if claim.Commit != "" {
+			distinct[claim.Commit] = true
+		}
+	}
+	if len(distinct) != 1 {
+		return ""
+	}
+	for commit := range distinct {
+		return commit
+	}
+	return ""
 }
 
 // verifyPlanSource is the plan store the plan_items claim reads. Nil while the

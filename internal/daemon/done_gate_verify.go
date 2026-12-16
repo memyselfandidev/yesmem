@@ -1709,13 +1709,24 @@ var verifyDiffBaseRefs = []string{"origin/HEAD", "origin/main", "origin/master",
 // choose it.
 //
 // Without a declaration the base is the nearest ancestor any branch of the
-// repository shares with HEAD. The branch under test is excluded, because its own
-// remote copy is always nearer than the line it left — taking it would judge the
-// scope as "what is unpushed" and confirm a diff that omits earlier work. A
-// candidate equal to HEAD is no base at all (the diff would be empty), and a
-// tie is broken by the conventional names above, so the choice never depends on
-// the order the refs happen to be listed in.
+// repository shares with the branch under test. The branch under test is
+// excluded, because its own remote copy is always nearer than the line it left
+// — taking it would judge the scope as "what is unpushed" and confirm a diff
+// that omits earlier work. A candidate equal to the head is no base at all
+// (the diff would be empty), and a tie is broken by the conventional names
+// above, so the choice never depends on the order the refs happen to be
+// listed in.
+//
+// head is the commit the report names: judging a pushed branch against the
+// checkout's HEAD (the mainline tip) makes the mainline itself the base and
+// every file it touched since the fork reads as foreign scope (CHIEF-UX 32).
+// An empty head falls back to the checkout's HEAD, which is correct exactly
+// when the verifier runs in that branch's own worktree.
 func verifyMergeBase(repo, declared string) string {
+	return verifyMergeBaseForHead(repo, declared, "")
+}
+
+func verifyMergeBaseForHead(repo, declared, head string) string {
 	if declared != "" {
 		return declared
 	}
@@ -1725,18 +1736,22 @@ func verifyMergeBase(repo, declared string) string {
 		skip["refs/heads/"+own] = true
 		skip["refs/remotes/origin/"+own] = true
 	}
+	headCommit := head
+	if headCommit == "" {
+		headCommit = verify.Head(repo)
+	}
 	best, bestDistance, bestRank := "", -1, len(verifyDiffBaseRefs)+1
 	seen := map[string]bool{}
 	for _, ref := range engine.Refs(repo) {
 		if skip[ref] {
 			continue
 		}
-		base := verify.MergeBase(repo, ref)
+		base := verify.MergeBaseFrom(repo, headCommit, ref)
 		if base == "" || seen[base] {
 			continue
 		}
 		seen[base] = true
-		distance := engine.Distance(repo, base)
+		distance := engine.DistanceFrom(repo, base, headCommit)
 		if distance <= 0 {
 			continue
 		}
