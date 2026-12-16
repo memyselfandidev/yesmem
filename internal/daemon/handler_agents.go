@@ -2727,6 +2727,10 @@ func (h *Handler) handleResumeAgent(params map[string]any) Response {
 		"progress":    "resuming",
 		"error":       "",
 		"stopped_at":  "",
+		// A resume is a new attempt: the previous attempt's phase must not read
+		// as this attempt's live work (cold review UX36). Rows closed through a
+		// writer that predates the phase clearing would otherwise resurrect it.
+		"phase": "",
 	}
 	// A resume after a DONE is the orchestrator reopening the case: the report the
 	// agent closed is not what it is being started for.
@@ -3033,7 +3037,7 @@ func (h *Handler) handleGetAgent(params map[string]any) Response {
 // YM-356). The caller that spawned the row receives it in the spawn reply; the
 // backend sessions stay visible as opencode_session_id and codex_session_id.
 func agentToMap(a *storage.Agent) map[string]any {
-	return map[string]any{
+	m := map[string]any{
 		"id":                  a.ID,
 		"project":             a.Project,
 		"section":             a.Section,
@@ -3058,7 +3062,6 @@ func agentToMap(a *storage.Agent) map[string]any {
 		"input_tokens":        a.InputTokens,
 		"output_tokens":       a.OutputTokens,
 		"last_activity_at":    a.LastActivityAt,
-		"phase":               a.Phase,
 		"created_at":          a.CreatedAt,
 		"stopped_at":          a.StoppedAt,
 		"restart_strategy":    a.RestartStrategy,
@@ -3070,6 +3073,31 @@ func agentToMap(a *storage.Agent) map[string]any {
 		"opencode_session_id": a.OpencodeSessionID,
 		"codex_session_id":    a.CodexSessionID,
 	}
+	// A terminated agent carries no phase (UX36): its last reported phase would
+	// read as live work in list_agents/get_agent. The storage stop writers clear
+	// the column on close; this omission also covers rows closed before that
+	// clearing existed. Live agents (running/paused/spawning/pending) keep it —
+	// and a live row whose phase was cleared (a resume, or the exit tail's
+	// process release) reports the schema default "idle", the same value a
+	// fresh row carries, instead of losing the key entirely.
+	if !agentStatusIsTerminal(a.Status) {
+		phase := a.Phase
+		if phase == "" {
+			phase = "idle"
+		}
+		m["phase"] = phase
+	}
+	return m
+}
+
+// agentStatusIsTerminal reports whether the row's life is over. The set mirrors
+// recommendedActionForStatus's closed rows plus the in-flight crash states.
+func agentStatusIsTerminal(status string) bool {
+	switch status {
+	case "stopped", "failed", "error", "finished", "crashed", "respawn_claimed":
+		return true
+	}
+	return false
 }
 
 // recommendedActionForStatus maps an agent status to the single MCP action an

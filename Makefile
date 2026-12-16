@@ -18,6 +18,23 @@ export CGO_ENABLED := 0
 
 LDFLAGS := -X main.version=$(VERSION)
 
+# Stamp the binary with its VCS provenance (CHIEF-UX 36): -buildvcs=true makes
+# `go version -m yesmem` report vcs.revision == the commit it was built from,
+# so a deployed binary can be traced to its source without relying on the
+# -X main.version string alone.
+#
+# Go 1.25 caveat (measured in this worktree): in a LINKED git worktree the
+# plain flag stamps the MAIN checkout's HEAD, not the worktree branch's — the
+# go tool resolves .git/worktrees/<name> back to the common dir and reads its
+# HEAD. A wrong revision is worse than none, so the build below pins GIT_DIR /
+# GIT_WORK_TREE to the checkout being built (rev-parse resolves both in any
+# checkout, linked or not). Outside a git checkout (tarball/Docker without
+# .git) BUILDVCS stays false: an empty GIT_DIR makes -buildvcs=true fail the
+# build with exit 128 instead of building unstamped (measured).
+GIT_DIR_BUILD := $(shell git rev-parse --git-dir 2>/dev/null)
+GIT_WORK_TREE_BUILD := $(shell git rev-parse --show-toplevel 2>/dev/null)
+BUILDVCS := $(if $(GIT_DIR_BUILD),true,false)
+
 # bun is not on PATH everywhere (on the dev host it lives in ~/.bun/bin and
 # agent shells do not see it), and the plugin suite is part of the test surface,
 # so a bare "bun" in the recipe would make `make test` fail instead of testing.
@@ -39,7 +56,7 @@ RACE_RUN := TestLLMWiringIsRaceFreeAndVisible|TestEmbedWiringIsRaceFreeAndVisibl
 .PHONY: build install deploy deploy-safe restart-services test test-go test-plugin test-race benchmark clean update vet install-opencode-plugin
 
 build:
-	go build -ldflags "$(LDFLAGS)" -o $(BINARY) .
+	GIT_DIR="$(GIT_DIR_BUILD)" GIT_WORK_TREE="$(GIT_WORK_TREE_BUILD)" go build -buildvcs=$(BUILDVCS) -ldflags "$(LDFLAGS)" -o $(BINARY) .
 
 benchmark: build
 	@echo "Run: ./$(BINARY) locomo-bench --help"
@@ -193,7 +210,7 @@ update:
 	go mod tidy -e
 	@echo ""
 	@echo "=== Build ==="
-	go build -ldflags "$(LDFLAGS)" -o $(BINARY) .
+	GIT_DIR="$(GIT_DIR_BUILD)" GIT_WORK_TREE="$(GIT_WORK_TREE_BUILD)" go build -buildvcs=$(BUILDVCS) -ldflags "$(LDFLAGS)" -o $(BINARY) .
 	@echo ""
 	@echo "=== Test ==="
 	$(MAKE) test

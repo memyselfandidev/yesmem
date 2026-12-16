@@ -82,7 +82,7 @@ type Agent struct {
 	InputTokens       int    `json:"input_tokens"`
 	OutputTokens      int    `json:"output_tokens"`
 	LastActivityAt    string `json:"last_activity_at,omitempty"`
-	Phase             string `json:"phase"`
+	Phase             string `json:"phase,omitempty"`
 	CreatedAt         string `json:"created_at,omitempty"`
 	StoppedAt         string `json:"stopped_at,omitempty"`
 	RestartStrategy   string `json:"restart_strategy,omitempty"`
@@ -363,7 +363,7 @@ func (s *Store) AgentFinalizeStop(id string, expectedPID int, stoppedAt, progres
 		return false, nil
 	}
 	res, err := s.db.Exec(
-		`UPDATE agents SET status = 'stopped', stopped_at = ?, progress = ?, pid = 0, sock_path = ''
+		`UPDATE agents SET status = 'stopped', stopped_at = ?, progress = ?, pid = 0, sock_path = '', phase = ''
 		 WHERE id = ? AND COALESCE(pid, 0) = ?`,
 		stoppedAt, progress, id, expectedPID)
 	if err != nil {
@@ -490,7 +490,7 @@ func (s *Store) AgentCloseReplaced(id, newID, stoppedAt string) (bool, error) {
 		return false, nil
 	}
 	res, err := s.db.Exec(
-		`UPDATE agents SET status = 'stopped', stopped_at = ?, progress = ?
+		`UPDATE agents SET status = 'stopped', stopped_at = ?, progress = ?, phase = ''
 		 WHERE id = ? AND status = 'respawn_claimed'`,
 		stoppedAt, "stopped: replaced by "+newID, id)
 	if err != nil {
@@ -537,7 +537,7 @@ func (s *Store) AgentClosePausedIfDead(id string, expectedPID int, stoppedAt, pr
 		return false, nil
 	}
 	res, err := s.db.Exec(
-		`UPDATE agents SET status = 'stopped', stopped_at = ?, progress = ?, pid = 0, sock_path = ''
+		`UPDATE agents SET status = 'stopped', stopped_at = ?, progress = ?, pid = 0, sock_path = '', phase = ''
 		 WHERE id = ? AND status = 'paused' AND COALESCE(pid, 0) = ?`,
 		stoppedAt, progress, id, expectedPID)
 	if err != nil {
@@ -597,7 +597,7 @@ func (s *Store) AgentFinalizeExit(id string, expectedPID int, fields map[string]
 	// other direction: a stop clears the pid deliberately, and an unbounded
 	// "pid is 0" also matched that closed row — a late exit then flipped "stopped"
 	// to "failed" and wrote an error onto an agent the operator had ended (YM-244).
-	setClauses = append(setClauses, "pid = 0", "sock_path = ''")
+	setClauses = append(setClauses, "pid = 0", "sock_path = ''", "phase = ''")
 	args = append(args, id, expectedPID)
 	res, err := s.db.Exec(`UPDATE agents SET `+strings.Join(setClauses, ", ")+
 		` WHERE id = ? AND (COALESCE(pid, 0) = ?
@@ -1012,7 +1012,7 @@ func (s *Store) AgentRecoverOrphaned(isAlive func(pid int) bool, sessionResumabl
 	for _, r := range toClose {
 		// Conditional on the status this sweep read: a stop or a fresh spawn that
 		// landed in between must not be overwritten.
-		res, err := s.db.Exec(`UPDATE agents SET status = 'stopped', pid = 0, sock_path = '', stopped_at = ?, progress = ?, error = ?, orphan_reattachable = 1
+		res, err := s.db.Exec(`UPDATE agents SET status = 'stopped', pid = 0, sock_path = '', stopped_at = ?, progress = ?, error = ?, orphan_reattachable = 1, phase = ''
 			WHERE id = ? AND status IN ('running', 'pending', 'spawning')`,
 			now, agentOrphanProgress, r.reason, r.id)
 		if err != nil {
@@ -1125,6 +1125,7 @@ func (s *Store) MigrateAgentsSchema() error {
 		SET status = 'stopped',
 		    pid = 0,
 		    sock_path = '',
+		    phase = '',
 		    stopped_at = COALESCE(NULLIF(stopped_at, ''), ?),
 		    progress = 'migrated: legacy frozen'
 		WHERE status = 'frozen'
@@ -1214,6 +1215,7 @@ func (s *Store) AgentCascadeStop(parentSessionID string) ([]Agent, error) {
 					"pid":        0,
 					"sock_path":  "",
 					"stopped_at": now,
+					"phase":      "",
 				}); err == nil {
 					stopped = append(stopped, a)
 				}

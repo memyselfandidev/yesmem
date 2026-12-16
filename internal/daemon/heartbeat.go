@@ -619,6 +619,7 @@ func (h *Handler) crashRecovery() {
 				"status":     "failed",
 				"stopped_at": now,
 				"error":      "pid is held by another process; recovery withheld — this row's process identity could not be established",
+				"phase":      "",
 			})
 			// A silent close would look like an ordinary failure: the row is not
 			// stoppable once failed and no replacement was started, so the caller
@@ -1001,6 +1002,7 @@ func (h *Handler) stopAgent(id, reason string) {
 		"status":     "stopped",
 		"stopped_at": time.Now().Format("2006-01-02 15:04:05"),
 		"progress":   "stopped: " + reason,
+		"phase":      "",
 	})
 }
 
@@ -1625,6 +1627,7 @@ func (h *Handler) reapGoneAgents() {
 			"sock_path":  "",
 			"stopped_at": now.Format(time.RFC3339),
 			"progress":   "auto-stopped: process gone",
+			"phase":      "",
 		})
 	}
 }
