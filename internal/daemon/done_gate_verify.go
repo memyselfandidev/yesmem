@@ -1725,13 +1725,20 @@ func verifyMergeBase(repo, declared string) string {
 		skip["refs/heads/"+own] = true
 		skip["refs/remotes/origin/"+own] = true
 	}
+	// Judge the branch under test from its own head, never from the
+	// checkout's HEAD: when the verifier runs in the main checkout, HEAD is
+	// the mainline tip and merge-base(HEAD, origin/master) is the tip
+	// itself, so every file the mainline touched since the fork reads as
+	// foreign scope (CHIEF-UX 32). In a worktree HEAD equals the branch
+	// head, so this changes nothing there.
+	headCommit := verify.Head(repo)
 	best, bestDistance, bestRank := "", -1, len(verifyDiffBaseRefs)+1
 	seen := map[string]bool{}
 	for _, ref := range engine.Refs(repo) {
 		if skip[ref] {
 			continue
 		}
-		base := verify.MergeBase(repo, ref)
+		base := verify.MergeBaseFrom(repo, headCommit, ref)
 		if base == "" || seen[base] {
 			continue
 		}

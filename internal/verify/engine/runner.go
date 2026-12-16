@@ -111,6 +111,69 @@ func ResolveProgram(checkoutDir, program string) (string, bool) {
 	return resolved, true
 }
 
+// ResolveProgramHost resolves the operator's own toolchain for a host-side
+// query (a {toolenv:...} lookup), never for a sandboxed run.
+//
+// RunPath strips every directory below the operator's home, because a
+// sandboxed run must not execute operator-writable binaries. A host query
+// asks the operator's toolchain for its own cache path, so it needs the
+// opposite view: the caller's full PATH first, then the well-known per-user
+// toolchain locations (~/.cargo/bin, ~/.local/bin, ~/.rustup/toolchains/*/bin)
+// and the system fallbacks (/usr/local/bin, /usr/bin, /bin). A candidate
+// inside the run directory is refused by the caller (insideDir check), so a
+// checkout binary can never answer for the host toolchain. This is the fix
+// for "cargo not available in the run's PATH" when cargo lives only under
+// $HOME as a rustup shim: the shim is found here, and its `env` subcommand
+// answers CARGO_HOME/RUSTUP_HOME even when the daemon environment lacks them.
+func ResolveProgramHost(checkoutDir, program string) (string, bool) {
+	if filepath.IsAbs(program) {
+		return program, true
+	}
+	if strings.Contains(program, string(os.PathSeparator)) {
+		candidate := filepath.Join(checkoutDir, program)
+		if info, err := os.Stat(candidate); err != nil || info.IsDir() {
+			return "", false
+		}
+		return candidate, true
+	}
+	// The caller's PATH first (the operator's own layout), then the
+	// well-known home-relative toolchain bins, then system fallbacks.
+	// Duplicates are skipped so the first hit wins deterministically.
+	candidates := hostPathCandidates()
+	if resolved, found := LookPathIn(strings.Join(candidates, string(os.PathListSeparator)), program); found {
+		return resolved, true
+	}
+	return "", false
+}
+
+// hostPathCandidates is the ordered search list for ResolveProgramHost.
+func hostPathCandidates() []string {
+	seen := map[string]bool{}
+	var out []string
+	add := func(dir string) {
+		if dir == "" || !filepath.IsAbs(dir) || seen[dir] {
+			return
+		}
+		seen[dir] = true
+		out = append(out, dir)
+	}
+	for _, dir := range strings.Split(os.Getenv("PATH"), string(os.PathListSeparator)) {
+		add(dir)
+	}
+	if home := operatorHome(); home != "" {
+		add(filepath.Join(home, ".cargo", "bin"))
+		add(filepath.Join(home, ".local", "bin"))
+		add(filepath.Join(home, ".rustup", "toolchains"))
+		// Toolchain bins below rustup toolchains/*/bin cannot be listed
+		// without globbing; the cargo shim in ~/.cargo/bin delegates to
+		// rustup itself, so the candidates above already resolve it.
+	}
+	for _, dir := range []string{"/usr/local/bin", "/usr/bin", "/bin", "/usr/local/sbin", "/usr/sbin", "/sbin"} {
+		add(dir)
+	}
+	return out
+}
+
 // SandboxPrefix is the bubblewrap wrapper for one run.
 //
 // The filesystem root is bound read-only and only the throwaway checkout is

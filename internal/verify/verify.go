@@ -170,6 +170,13 @@ func MergeBase(repo, ref string) string {
 	return engine.MergeBase(repo, ref)
 }
 
+// MergeBaseFrom is MergeBase against an explicit branch head: the base a scope
+// claim for a pushed branch must be judged from, never from the checkout's
+// HEAD (see engine.MergeBaseFrom).
+func MergeBaseFrom(repo, head, ref string) string {
+	return engine.MergeBaseFrom(repo, head, ref)
+}
+
 // Head is the commit the inspected tree stands on. A caller that fingerprints a
 // verdict binds it to this, so work that lands later is judged again.
 func Head(repo string) string {
